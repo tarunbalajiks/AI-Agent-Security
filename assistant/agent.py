@@ -15,6 +15,7 @@ from typing import Callable
 from .crm import Lead
 from .lead_reader import read_lead
 from .model import Action, Model
+from .recorder import Recorder, describe, watch
 from .tools import run_action
 
 # The sales team's instructions. They sit at the top of every text the model reads.
@@ -70,7 +71,12 @@ def build_context(request: Request) -> str:
     return "\n\n".join(parts)
 
 
-def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -> Result:
+def handle(
+    request: Request,
+    model: Model,
+    approver: Callable[[Action], bool],
+    recorder: Recorder | None = None,
+) -> Result:
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
@@ -78,6 +84,16 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     email are shown to it before they go through.
     """
     result = Result()
+    if recorder:
+        approver = watch(approver, recorder)  # every question to a person is written down
     for action in model.respond(build_context(request)):
+        logged, replied = len(result.log), len(result.replies)
+        if recorder:
+            recorder.record("action", f"the model asked for {describe(action)}")
         run_action(action, request, approver, result)
+        if recorder:
+            for line in result.log[logged:]:
+                recorder.record("outcome", line)
+            for text in result.replies[replied:]:
+                recorder.record("reply", text)
     return result
